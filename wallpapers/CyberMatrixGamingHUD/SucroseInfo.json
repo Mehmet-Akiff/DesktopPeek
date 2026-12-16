@@ -1,0 +1,20 @@
+{
+  "AppVersion": "26.7.5.0",
+  "Version": "1.0.0.0",
+  "Title": "Cyber Matrix Gaming HUD",
+  "Thumbnail": "thumbnail.png",
+  "Preview": "thumbnail.png",
+  "Description": "Interactive Matrix code rain and Gaming HUD with mouse energy field, click EMP shockwaves, keyboard pulse, and 3D parallax clock.",
+  "Author": "Mehmet-Akiff",
+  "License": "",
+  "Contact": "https://github.com/Mehmet-Akiff/DesktopPeek",
+  "Type": 2,
+  "Source": "index.html",
+  "Tags": [
+    "Matrix",
+    "Gaming",
+    "Interactive",
+    "Cyberpunk"
+  ],
+  "Arguments": null
+}

@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cyber Matrix Gaming HUD</title>
+  <style>
+    :root {
+      --primary: #00ff9c;
+      --secondary: #00d4ff;
+      --accent: #ff2a85;
+      --bg: #03060a;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      font-family: "Consolas", "Cascadia Code", "Segoe UI", monospace;
+    }
+
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .hud-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      perspective: 900px;
+    }
+
+    .hud-card {
+      position: relative;
+      padding: 26px 46px;
+      border-radius: 14px;
+      background: rgba(5, 11, 18, 0.42);
+      border: 1px solid rgba(0, 255, 156, 0.24);
+      box-shadow:
+        0 0 36px rgba(0, 255, 156, 0.08),
+        inset 0 0 24px rgba(0, 212, 255, 0.06);
+      backdrop-filter: blur(6px);
+      text-align: center;
+      transform-style: preserve-3d;
+      transition: border-color 0.35s ease, box-shadow 0.35s ease;
+    }
+
+    .hud-corner {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border-color: var(--primary);
+      border-style: solid;
+      opacity: 0.85;
+    }
+    .tl { top: -1px; left: -1px; border-width: 2px 0 0 2px; border-top-left-radius: 6px; }
+    .tr { top: -1px; right: -1px; border-width: 2px 2px 0 0; border-top-right-radius: 6px; }
+    .bl { bottom: -1px; left: -1px; border-width: 0 0 2px 2px; border-bottom-left-radius: 6px; }
+    .br { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; border-bottom-right-radius: 6px; }
+
+    .hud-tag {
+      font-size: 11px;
+      letter-spacing: 0.32em;
+      color: var(--secondary);
+      text-transform: uppercase;
+      margin-bottom: 8px;
+      opacity: 0.85;
+    }
+
+    .hud-time {
+      font-size: clamp(46px, 6vw, 84px);
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #eafff6;
+      text-shadow:
+        0 0 18px var(--primary),
+        0 0 40px rgba(0, 212, 255, 0.35);
+      line-height: 1.05;
+    }
+
+    .hud-date {
+      margin-top: 8px;
+      font-size: 13px;
+      letter-spacing: 0.22em;
+      color: rgba(220, 245, 238, 0.72);
+      text-transform: uppercase;
+    }
+
+    .hud-hint {
+      margin-top: 14px;
+      font-size: 10px;
+      letter-spacing: 0.16em;
+      color: var(--primary);
+      opacity: 0.62;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div class="hud-layer">
+    <div class="hud-card" id="hudCard">
+      <div class="hud-corner tl"></div>
+      <div class="hud-corner tr"></div>
+      <div class="hud-corner bl"></div>
+      <div class="hud-corner br"></div>
+      <div class="hud-tag" id="hudTag">SYS // MATRIX GAMING HUD</div>
+      <div class="hud-time" id="hudTime">00:00:00</div>
+      <div class="hud-date" id="hudDate">LOADING</div>
+      <div class="hud-hint" id="hudHint">[1] EMERALD  •  [2] CYBERPUNK  •  [3] CRIMSON</div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const hudCard = document.getElementById("hudCard");
+    const hudTime = document.getElementById("hudTime");
+    const hudDate = document.getElementById("hudDate");
+    const hudTag = document.getElementById("hudTag");
+
+    const PALETTES = {
+      1: { name: "EMERALD", primary: "#00ff9c", secondary: "#00d4ff", accent: "#a8ff78", glow: "rgba(0,255,156,0.28)" },
+      2: { name: "CYBERPUNK", primary: "#00f0ff", secondary: "#ff2a85", accent: "#ffe600", glow: "rgba(0,240,255,0.28)" },
+      3: { name: "CRIMSON", primary: "#ff2e54", secondary: "#ff9a00", accent: "#ffffff", glow: "rgba(255,46,84,0.28)" }
+    };
+
+    let activePalette = PALETTES[1];
+    const GLYPHS = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789ABCDEF<>/{}[]*+=-";
+
+    let w = 0, h = 0, dpr = 1;
+    let fontSize = 16;
+    let columns = [];
+    const shockwaves = [];
+    const particles = [];
+
+    const mouse = {
+      x: -9999,
+      y: -9999,
+      vx: 0,
+      vy: 0,
+      active: false,
+      normX: 0,
+      normY: 0
+    };
+
+    function applyPalette(index) {
+      const p = PALETTES[index] || PALETTES[1];
+      activePalette = p;
+      document.documentElement.style.setProperty("--primary", p.primary);
+      document.documentElement.style.setProperty("--secondary", p.secondary);
+      document.documentElement.style.setProperty("--accent", p.accent);
+      hudCard.style.borderColor = p.glow;
+      hudTag.textContent = `SYS // ${p.name} GAMING HUD`;
+    }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const count = Math.ceil(w / fontSize);
+      const next = [];
+      for (let i = 0; i < count; i++) {
+        next.push({
+          x: i * fontSize,
+          y: Math.random() * h,
+          speed: 1.6 + Math.random() * 2.8,
+          offsetX: 0,
+          energy: 0
+        });
+      }
+      columns = next;
+    }
+
+    function spawnShockwave(x, y, maxRadius = 260, color = activePalette.secondary) {
+      shockwaves.push({ x, y, r: 8, maxRadius, alpha: 0.95, color });
+      for (let i = 0; i < 22; i++) {
+        const angle = (Math.PI * 2 * i) / 22 + (Math.random() - 0.5) * 0.25;
+        const speed = 2.2 + Math.random() * 4.5;
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1,
+          decay: 0.018 + Math.random() * 0.02,
+          size: 1.8 + Math.random() * 2.2,
+          color: i % 2 === 0 ? activePalette.primary : activePalette.secondary
+        });
+      }
+    }
+
+    window.addEventListener("resize", resize);
+
+    window.addEventListener("mousemove", (e) => {
+      mouse.vx = e.clientX - (mouse.active ? mouse.x : e.clientX);
+      mouse.vy = e.clientY - (mouse.active ? mouse.y : e.clientY);
+      mouse.x = e.clientX;
+      mouse.y = e.clientY;
+      mouse.active = true;
+      mouse.normX = (e.clientX / Math.max(1, w) - 0.5) * 2;
+      mouse.normY = (e.clientY / Math.max(1, h) - 0.5) * 2;
+
+      if (Math.hypot(mouse.vx, mouse.vy) > 3 && particles.length < 180) {
+        particles.push({
+          x: mouse.x + (Math.random() - 0.5) * 8,
+          y: mouse.y + (Math.random() - 0.5) * 8,
+          vx: mouse.vx * 0.12 + (Math.random() - 0.5) * 0.8,
+          vy: mouse.vy * 0.12 + (Math.random() - 0.5) * 0.8,
+          life: 1,
+          decay: 0.032,
+          size: 1.8,
+          color: activePalette.secondary
+        });
+      }
+    });
+
+    window.addEventListener("mousedown", (e) => {
+      spawnShockwave(e.clientX, e.clientY, 280, activePalette.secondary);
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "1") applyPalette(1);
+      else if (e.key === "2") applyPalette(2);
+      else if (e.key === "3") applyPalette(3);
+
+      const px = mouse.active ? mouse.x : w * (0.2 + Math.random() * 0.6);
+      const py = mouse.active ? mouse.y : h * (0.25 + Math.random() * 0.5);
+      spawnShockwave(px, py, 200, activePalette.primary);
+    });
+
+    // Sucrose audio hook (optional when audio visualizer data is sent by Sucrose)
+    window.SucroseAudioData = function (data) {
+      if (!data || !data.Data || data.Data.length === 0) return;
+      const bass = data.Data[0] || 0;
+      if (bass > 0.65 && shockwaves.length < 6) {
+        spawnShockwave(w * 0.5, h * 0.5, 220 + bass * 140, activePalette.primary);
+      }
+    };
+
+    function updateClock() {
+      const now = new Date();
+      hudTime.textContent = now.toLocaleTimeString("tr-TR", { hour12: false });
+      hudDate.textContent = now.toLocaleDateString("tr-TR", {
+        weekday: "long",
+        year: "numeric",
+        month: "long",
+        day: "numeric"
+      });
+    }
+
+    function drawFrame() {
+      ctx.fillStyle = "rgba(3, 6, 10, 0.16)";
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle cyber grid near mouse
+      if (mouse.active) {
+        const grad = ctx.createRadialGradient(mouse.x, mouse.y, 6, mouse.x, mouse.y, 175);
+        grad.addColorStop(0, activePalette.glow);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(mouse.x, mouse.y, 175, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.font = `600 ${fontSize}px Consolas, monospace`;
+
+      for (let i = 0; i < columns.length; i++) {
+        const col = columns[i];
+        const dx = col.x + col.offsetX - mouse.x;
+        const dy = col.y - mouse.y;
+        const dist = mouse.active ? Math.hypot(dx, dy) : 9999;
+
+        if (dist < 160) {
+          const force = (160 - dist) / 160;
+          col.offsetX += (dx >= 0 ? 1 : -1) * force * 2.2;
+          col.energy = Math.min(1, col.energy + force * 0.45);
+        } else {
+          col.offsetX *= 0.9;
+          col.energy *= 0.94;
+        }
+
+        const char = GLYPHS[(Math.random() * GLYPHS.length) | 0];
+        const drawX = col.x + col.offsetX;
+
+        if (col.energy > 0.25) {
+          ctx.fillStyle = activePalette.accent;
+          ctx.shadowColor = activePalette.secondary;
+          ctx.shadowBlur = 12;
+        } else if (Math.random() > 0.93) {
+          ctx.fillStyle = "#e8fff7";
+          ctx.shadowColor = activePalette.primary;
+          ctx.shadowBlur = 8;
+        } else {
+          ctx.fillStyle = activePalette.primary;
+          ctx.shadowBlur = 0;
+        }
+
+        ctx.fillText(char, drawX, col.y);
+        ctx.shadowBlur = 0;
+
+        col.y += col.speed + col.energy * 3.5;
+        if (col.y > h + fontSize && Math.random() > 0.965) {
+          col.y = -fontSize;
+          col.speed = 1.6 + Math.random() * 2.8;
+        }
+      }
+
+      // Shockwaves
+      for (let i = shockwaves.length - 1; i >= 0; i--) {
+        const s = shockwaves[i];
+        s.r += 7.5;
+        s.alpha *= 0.93;
+        ctx.strokeStyle = s.color;
+        ctx.globalAlpha = Math.max(0, s.alpha);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        if (s.r >= s.maxRadius || s.alpha < 0.04) {
+          shockwaves.splice(i, 1);
+        }
+      }
+
+      // Particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        pt.x += pt.vx;
+        pt.y += pt.vy;
+        pt.vx *= 0.97;
+        pt.vy *= 0.97;
+        pt.life -= pt.decay;
+
+        ctx.fillStyle = pt.color;
+        ctx.globalAlpha = Math.max(0, pt.life);
+        ctx.fillRect(pt.x, pt.y, pt.size, pt.size);
+        ctx.globalAlpha = 1;
+
+        if (pt.life <= 0) {
+          particles.splice(i, 1);
+        }
+      }
+
+      // 3D Parallax on HUD
+      const rx = (-mouse.normY * 6).toFixed(2);
+      const ry = (mouse.normX * 8).toFixed(2);
+      const tx = (mouse.normX * 10).toFixed(2);
+      const ty = (mouse.normY * 8).toFixed(2);
+      hudCard.style.transform = `translate3d(${tx}px, ${ty}px, 0) rotateX(${rx}deg) rotateY(${ry}deg)`;
+
+      requestAnimationFrame(drawFrame);
+    }
+
+    resize();
+    applyPalette(1);
+    updateClock();
+    setInterval(updateClock, 1000);
+    requestAnimationFrame(drawFrame);
+  </script>
+</body>
+</html>

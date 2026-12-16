@@ -12,6 +12,10 @@ public sealed class Win32DesktopSurface : IDesktopSurface
 {
     private const int SW_HIDE = 0;
     private const int SW_SHOW = 5;
+    private const uint LVM_GETSELECTEDCOUNT = 0x1032;
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindow(string? lpClassName, string? lpWindowName);
@@ -126,6 +130,15 @@ public sealed class Win32DesktopSurface : IDesktopSurface
             return;
 
         ShowWindow(listView, visible ? SW_SHOW : SW_HIDE);
+    }
+
+    public bool HasSelectedIcons()
+    {
+        IntPtr listView = FindDesktopListView();
+        if (listView == IntPtr.Zero)
+            return false;
+
+        return SendMessage(listView, LVM_GETSELECTEDCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt32() > 0;
     }
 
     public bool IsIconsCurrentlyVisible()

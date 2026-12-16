@@ -7,8 +7,11 @@ public class DesktopVisibilityControllerTests
     private sealed class FakeDesktopSurface : IDesktopSurface
     {
         public bool IsVisible { get; private set; } = true;
+        public bool SelectedIcons { get; set; }
         public int ShowCalls { get; private set; }
         public int HideCalls { get; private set; }
+
+        public bool HasSelectedIcons() => SelectedIcons;
 
         public void SetIconsVisible(bool visible)
         {
@@ -65,6 +68,24 @@ public class DesktopVisibilityControllerTests
         controller.OnDesktopRightClick();
         Assert.False(controller.AreIconsVisible);
         Assert.Equal(2, surface.HideCalls);
+    }
+
+    [Fact]
+    public void OnDesktopRightClick_WhenVisibleAndIconSelected_DoesNotHideIcons()
+    {
+        var surface = new FakeDesktopSurface();
+        var config = new AppConfig { StartHidden = true, ShowOnDesktopRightClick = true };
+        var controller = new DesktopVisibilityController(surface, config);
+        controller.Initialize();
+
+        controller.OnDesktopRightClick();
+        Assert.True(controller.AreIconsVisible);
+
+        surface.SelectedIcons = true;
+        controller.OnDesktopRightClick();
+
+        Assert.True(controller.AreIconsVisible);
+        Assert.Equal(1, surface.HideCalls);
     }
 
     [Fact]

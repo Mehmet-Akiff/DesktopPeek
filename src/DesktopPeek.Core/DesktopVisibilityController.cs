@@ -40,6 +40,9 @@ public sealed class DesktopVisibilityController
         if (!_config.ShowOnDesktopRightClick)
             return;
 
+        if (AreIconsVisible && _surface.HasSelectedIcons())
+            return;
+
         SetVisible(!AreIconsVisible);
     }
 

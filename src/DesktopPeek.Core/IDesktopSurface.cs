@@ -6,4 +6,5 @@ namespace DesktopPeek.Core;
 public interface IDesktopSurface
 {
     void SetIconsVisible(bool visible);
+    bool HasSelectedIcons();
 }

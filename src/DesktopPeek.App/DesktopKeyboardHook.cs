@@ -1,10 +1,11 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
+using DesktopPeek.Core;
 
 namespace DesktopPeek.App;
 
 /// <summary>
-/// Lightweight low-level keyboard hook that detects a clean Ctrl+Shift tap without interfering with Ctrl+Shift+&lt;key&gt; shortcuts.
+/// Lightweight low-level keyboard hook that detects a clean Ctrl+Shift tap without interfering
+/// with Ctrl+Shift+&lt;key&gt; shortcuts, with GetAsyncKeyState resync to prevent stuck modifiers.
 /// </summary>
 public sealed class DesktopKeyboardHook : IDisposable
 {
@@ -13,11 +14,6 @@ public sealed class DesktopKeyboardHook : IDisposable
     private const int WM_KEYUP = 0x0101;
     private const int WM_SYSKEYDOWN = 0x0104;
     private const int WM_SYSKEYUP = 0x0105;
-
-    private const uint VK_LSHIFT = 0xA0;
-    private const uint VK_RSHIFT = 0xA1;
-    private const uint VK_LCONTROL = 0xA2;
-    private const uint VK_RCONTROL = 0xA3;
 
     private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -29,6 +25,9 @@ public sealed class DesktopKeyboardHook : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);
@@ -46,17 +45,10 @@ public sealed class DesktopKeyboardHook : IDisposable
     private readonly LowLevelKeyboardProc _proc;
     private readonly Control _marshalControl;
     private readonly Action _onCtrlShiftTap;
+    private readonly CtrlShiftTapDetector _detector = new();
     private IntPtr _hookId = IntPtr.Zero;
 
-    private bool _lCtrlDown;
-    private bool _rCtrlDown;
-    private bool _lShiftDown;
-    private bool _rShiftDown;
-    private bool _comboArmed;
-    private bool _otherKeyPressed;
-
-    private bool CtrlDown => _lCtrlDown || _rCtrlDown;
-    private bool ShiftDown => _lShiftDown || _rShiftDown;
+    public bool IsInstalled => _hookId != IntPtr.Zero;
 
     public DesktopKeyboardHook(Control marshalControl, Action onCtrlShiftTap)
     {
@@ -65,66 +57,66 @@ public sealed class DesktopKeyboardHook : IDisposable
         _proc = HookCallback;
     }
 
-    public void Install()
+    public bool Install()
     {
         if (_hookId != IntPtr.Zero)
-            return;
+            return true;
 
-        using var curProcess = Process.GetCurrentProcess();
-        using var curModule = curProcess.MainModule!;
-        _hookId = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(curModule.ModuleName), 0);
+        IntPtr hMod = GetModuleHandle(null);
+        _hookId = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, hMod, 0);
+        if (_hookId == IntPtr.Zero)
+        {
+            int err = Marshal.GetLastWin32Error();
+            AppLog.Error($"SetWindowsHookEx(WH_KEYBOARD_LL) failed with Win32 error {err}");
+            return false;
+        }
+
+        AppLog.Info($"Keyboard hook installed (handle=0x{_hookId.ToInt64():X})");
+        return true;
+    }
+
+    private static bool IsPhysicallyDown(uint vk) => (GetAsyncKeyState((int)vk) & 0x8000) != 0;
+
+    private void SyncOtherModifiers(uint currentVk)
+    {
+        bool lCtrl = currentVk == CtrlShiftTapDetector.VK_LCONTROL || IsPhysicallyDown(CtrlShiftTapDetector.VK_LCONTROL);
+        bool rCtrl = currentVk == CtrlShiftTapDetector.VK_RCONTROL || IsPhysicallyDown(CtrlShiftTapDetector.VK_RCONTROL);
+        bool lShift = currentVk == CtrlShiftTapDetector.VK_LSHIFT || IsPhysicallyDown(CtrlShiftTapDetector.VK_LSHIFT);
+        bool rShift = currentVk == CtrlShiftTapDetector.VK_RSHIFT || IsPhysicallyDown(CtrlShiftTapDetector.VK_RSHIFT);
+        _detector.SyncModifierState(lCtrl, rCtrl, lShift, rShift);
     }
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0)
+        try
         {
-            int msg = wParam.ToInt32();
-            bool isKeyDown = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-            bool isKeyUp = msg == WM_KEYUP || msg == WM_SYSKEYUP;
-
-            if (isKeyDown || isKeyUp)
+            if (nCode >= 0)
             {
-                var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-                uint vk = info.vkCode;
+                int msg = wParam.ToInt32();
+                bool isKeyDown = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                bool isKeyUp = msg == WM_KEYUP || msg == WM_SYSKEYUP;
 
-                bool isCtrl = vk == VK_LCONTROL || vk == VK_RCONTROL;
-                bool isShift = vk == VK_LSHIFT || vk == VK_RSHIFT;
-
-                if (isCtrl || isShift)
+                if (isKeyDown || isKeyUp)
                 {
-                    if (vk == VK_LCONTROL) _lCtrlDown = isKeyDown;
-                    else if (vk == VK_RCONTROL) _rCtrlDown = isKeyDown;
-                    else if (vk == VK_LSHIFT) _lShiftDown = isKeyDown;
-                    else if (vk == VK_RSHIFT) _rShiftDown = isKeyDown;
+                    var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+                    uint vk = info.vkCode;
 
+                    // Prevent stuck modifier state after UAC/admin focus switches or Win+L.
                     if (isKeyDown)
                     {
-                        if (CtrlDown && ShiftDown && !_otherKeyPressed)
-                        {
-                            _comboArmed = true;
-                        }
+                        SyncOtherModifiers(vk);
                     }
-                    else if (!CtrlDown && !ShiftDown)
-                    {
-                        if (_comboArmed && !_otherKeyPressed)
-                        {
-                            DispatchTap();
-                        }
 
-                        _comboArmed = false;
-                        _otherKeyPressed = false;
-                    }
-                }
-                else if (isKeyDown)
-                {
-                    if (CtrlDown || ShiftDown)
+                    if (_detector.ProcessKey(vk, isKeyDown))
                     {
-                        _otherKeyPressed = true;
-                        _comboArmed = false;
+                        DispatchTap();
                     }
                 }
             }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error($"HookCallback error: {ex.Message}");
         }
 
         return CallNextHookEx(_hookId, nCode, wParam, lParam);
@@ -135,6 +127,7 @@ public sealed class DesktopKeyboardHook : IDisposable
         if (_marshalControl.IsDisposed || !_marshalControl.IsHandleCreated)
             return;
 
+        AppLog.Info("Ctrl+Shift tap detected -> toggling desktop icons");
         _marshalControl.BeginInvoke(_onCtrlShiftTap);
     }
 
@@ -144,6 +137,7 @@ public sealed class DesktopKeyboardHook : IDisposable
         {
             UnhookWindowsHookEx(_hookId);
             _hookId = IntPtr.Zero;
+            AppLog.Info("Keyboard hook disposed");
         }
     }
 }

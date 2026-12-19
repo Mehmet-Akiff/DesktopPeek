@@ -15,10 +15,10 @@ public sealed class AppConfig
     public bool StartHidden { get; set; } = true;
     public bool AutoHideEnabled { get; set; } = true;
     public int AutoHideSeconds { get; set; } = 15;
-    public bool ShowOnDesktopRightClick { get; set; } = true;
-    public bool ToggleOnMiddleClick { get; set; } = true;
+    public bool ShowOnDesktopRightClick { get; set; } = false;
+    public bool ToggleOnMiddleClick { get; set; } = false;
     public bool ToggleOnDoubleClick { get; set; } = false;
-    public string Hotkey { get; set; } = "Ctrl+Alt+D";
+    public string Hotkey { get; set; } = "Ctrl+Shift";
     public bool LaunchAtStartup { get; set; } = true;
 
     public static AppConfig LoadOrDefault(string path)
